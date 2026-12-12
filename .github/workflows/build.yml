@@ -1,0 +1,69 @@
+name: Build Modmee Character Editor
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out Modmee source
+        uses: actions/checkout@v4
+
+      # Modmee's README documents compatibility with VISE 0.3.0 and 0.3.1.
+      # Pin the SDK checkout to 0.3.1 rather than silently building against latest.
+      - name: Check out VISE SDK
+        uses: actions/checkout@v4
+        with:
+          repository: letilav0/VISE
+          ref: v0.3.1
+          path: deps/VISE
+          persist-credentials: false
+
+      - name: Configure CMake
+        shell: pwsh
+        run: >-
+          cmake -S source -B build -A x64
+          -DVISE_SDK="${{ github.workspace }}/deps/VISE/sdk/include"
+
+      - name: Build Release binaries
+        run: cmake --build build --config Release --parallel
+
+      - name: Assemble installable ZIP
+        shell: pwsh
+        run: |
+          $stage = "${{ github.workspace }}/package"
+          New-Item -ItemType Directory -Force -Path "$stage/plugins/modmee_core" | Out-Null
+
+          Copy-Item "build/Release/modmee.asi" "$stage/plugins/modmee.asi"
+          Copy-Item "build/Release/modmee_core.dll" "$stage/plugins/modmee_core/modmee_core.dll"
+
+          # These text files are runtime data shipped alongside the plugin.
+          Get-ChildItem "plugins/*.txt" | Copy-Item -Destination "$stage/plugins/"
+
+          @(
+            "Modmee Character Editor - custom build",
+            "",
+            "Install by copying the contents of the plugins folder into your VISE plugins folder.",
+            "Keep modmee.asi directly inside plugins, and modmee_core.dll inside plugins/modmee_core.",
+            "This package contains the binaries built by this workflow."
+          ) | Set-Content "$stage/INSTALL.txt"
+
+          Compress-Archive -Path "$stage/*" -DestinationPath "${{ github.workspace }}/ModmeeCharacterEditor-${{ github.sha }}-win64.zip" -Force
+
+      - name: Upload build ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModmeeCharacterEditor-windows-x64
+          path: ModmeeCharacterEditor-${{ github.sha }}-win64.zip
+          if-no-files-found: error
+          retention-days: 14
